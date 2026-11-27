@@ -1,3 +1,49 @@
+diff --git a/systray.go b/systray.go
+index 677a9f0..ae79008 100644
+--- a/systray.go
++++ b/systray.go
+@@ -16,7 +16,7 @@ var (
+ 	menuItems         = make(map[uint32]*MenuItem)
+ 	menuItemsLock     sync.RWMutex
+ 
+-	currentID atomic.Uint32
++	currentID uint32 // atomic: Go 1.10 has no atomic.Uint32
+ 	quitOnce  sync.Once
+ )
+ 
+@@ -66,7 +66,7 @@ func (item *MenuItem) String() string {
+ func newMenuItem(title string, tooltip string, parent *MenuItem) *MenuItem {
+ 	return &MenuItem{
+ 		ClickedCh:   make(chan struct{}),
+-		id:          currentID.Add(1),
++		id:          atomic.AddUint32(&currentID, 1),
+ 		title:       title,
+ 		tooltip:     tooltip,
+ 		disabled:    false,
+@@ -128,7 +128,7 @@ func Register(onReady func(), onExit func()) {
+ // ResetMenu will remove all menu items
+ func ResetMenu() {
+ 	menuItemsLock.Lock()
+-	id := currentID.Load()
++	id := atomic.LoadUint32(&currentID)
+ 	menuItemsLock.Unlock()
+ 	for i, item := range menuItems {
+ 		if i < id {
+@@ -165,12 +165,12 @@ func AddMenuItemCheckbox(title string, tooltip string, checked bool) *MenuItem {
+ 
+ // AddSeparator adds a separator bar to the menu
+ func AddSeparator() {
+-	addSeparator(currentID.Add(1), 0)
++	addSeparator(atomic.AddUint32(&currentID, 1), 0)
+ }
+ 
+ // AddSeparator adds a separator bar to the submenu
+ func (item *MenuItem) AddSeparator() {
+-	addSeparator(currentID.Add(1), item.id)
++	addSeparator(atomic.AddUint32(&currentID, 1), item.id)
+ }
+ 
+ // AddSubMenuItem adds a nested sub-menu item with the designated title and tooltip.
 diff --git a/systray_darwin.m b/systray_darwin.m
 index ded1f60..491f687 100644
 --- a/systray_darwin.m
