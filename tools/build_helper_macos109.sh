@@ -31,6 +31,14 @@ mkdir -p "$gopath/src/fyne.io" "$gopath/src/omni360helper"
 git clone -q --depth 1 --branch "$SYSTRAY_TAG" https://github.com/fyne-io/systray "$gopath/src/fyne.io/systray"
 (cd "$gopath/src/fyne.io/systray" && git apply "$root/tools/patches/fyne-systray-v1.11.0-macos109.patch")
 
+# Go 1.10 ignores //go:build lines, and systray only has those, so its unix
+# files would be built on a Mac. Give them the +build lines Go 1.10 reads.
+st="$gopath/src/fyne.io/systray"
+perl -0pi -e 's#^(//go:build !ios\n)#$1// +build !ios\n#m' "$st/systray_darwin.go"
+for f in systray_unix.go systray_menu_unix.go; do
+  perl -0pi -e 's#^(//go:build [^\n]*\n)#$1// +build linux,!android freebsd,!android openbsd,!android netbsd,!android\n#m' "$st/$f"
+done
+
 # The helper, as a GOPATH package (Go 1.10 has no modules).
 cp -R "$root/helper/." "$gopath/src/omni360helper/"
 rm -f "$gopath/src/omni360helper/go.mod" "$gopath/src/omni360helper/go.sum"
