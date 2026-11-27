@@ -4,10 +4,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
+	"encoding/asn1"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"log"
 	"math/big"
 	"net/http"
@@ -51,7 +53,7 @@ func updateAsset() string {
 		return "Omni360Helper.exe"
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64":
 		return "Omni360Helper-linux"
-	case runtime.GOOS == "darwin":
+	case runtime.GOOS == "darwin" && macUpdates:
 		return "Omni360Helper-macos.zip" // one app for Apple Silicon and Intel
 	}
 	return ""
@@ -132,7 +134,7 @@ func (u *updater) check() error {
 	if err != nil {
 		return err
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+	b, err := ioutil.ReadAll(io.LimitReader(resp.Body, 64))
 	resp.Body.Close()
 	if err != nil {
 		return err
@@ -241,16 +243,16 @@ func (u *updater) installFrom(a *app, version string, urls map[string]string) er
 	}
 	defer os.Remove(newPath)
 	if err := u.download(urls[asset], newPath); err != nil {
-		return fmt.Errorf("couldn't download it: %w", err)
+		return fmt.Errorf("couldn't download it: %v", err)
 	}
 	resp, err := u.get(urls[asset+".sig"], "")
 	if err != nil {
-		return fmt.Errorf("couldn't download its signature: %w", err)
+		return fmt.Errorf("couldn't download its signature: %v", err)
 	}
-	sig, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	sig, err := ioutil.ReadAll(io.LimitReader(resp.Body, 1024))
 	resp.Body.Close()
 	if err != nil {
-		return fmt.Errorf("couldn't download its signature: %w", err)
+		return fmt.Errorf("couldn't download its signature: %v", err)
 	}
 	if err := verifySignature(newPath, sig); err != nil {
 		return err
@@ -269,7 +271,7 @@ func (u *updater) download(url, path string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
 	if err != nil {
 		return err
 	}
@@ -298,7 +300,12 @@ func verifySignature(path string, sig []byte) error {
 		X:     new(big.Int).SetBytes(updatePublicKey[1:33]),
 		Y:     new(big.Int).SetBytes(updatePublicKey[33:65]),
 	}
-	if !ecdsa.VerifyASN1(key, h.Sum(nil), sig) {
+	// ecdsa.VerifyASN1 is Go 1.15; this is the same check, on the DER
+	// SEQUENCE { r, s } that ecdsa.SignASN1 makes.
+	var rs struct{ R, S *big.Int }
+	rest, err := asn1.Unmarshal(sig, &rs)
+	if err != nil || len(rest) != 0 || rs.R == nil || rs.S == nil ||
+		!ecdsa.Verify(key, h.Sum(nil), rs.R, rs.S) {
 		return errors.New("its signature doesn't match - not installing it")
 	}
 	return nil
@@ -311,17 +318,17 @@ func replaceProgram(a *app, exe, newPath string) error {
 	old := exe + ".old"
 	os.Remove(old)
 	if err := os.Rename(exe, old); err != nil {
-		return fmt.Errorf("couldn't move the old program aside: %w", err)
+		return fmt.Errorf("couldn't move the old program aside: %v", err)
 	}
 	if err := os.Rename(newPath, exe); err != nil {
 		os.Rename(old, exe)
-		return fmt.Errorf("couldn't put the new program in place: %w", err)
+		return fmt.Errorf("couldn't put the new program in place: %v", err)
 	}
-	os.Chmod(exe, 0o755)
+	os.Chmod(exe, 0755)
 	if err := a.restart(exec.Command(exe, os.Args[1:]...)); err != nil {
 		os.Remove(exe)
 		os.Rename(old, exe)
-		return fmt.Errorf("couldn't start the new version: %w", err)
+		return fmt.Errorf("couldn't start the new version: %v", err)
 	}
 	return nil
 }
@@ -333,9 +340,9 @@ func replaceApp(a *app, exe, zipPath string) error {
 	if bundle == "" {
 		return errors.New("this isn't running from Omni360 Helper.app - download the new version from the release page")
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(bundle), ".Omni360Helper-update-")
+	tmp, err := ioutil.TempDir(filepath.Dir(bundle), ".Omni360Helper-update-")
 	if err != nil {
-		return fmt.Errorf("can't write beside the app: %w", err)
+		return fmt.Errorf("can't write beside the app: %v", err)
 	}
 	defer os.RemoveAll(tmp)
 	// ditto keeps what the zip was made with (by ditto, in the workflow):
@@ -350,18 +357,18 @@ func replaceApp(a *app, exe, zipPath string) error {
 	old := bundle + ".old"
 	os.RemoveAll(old)
 	if err := os.Rename(bundle, old); err != nil {
-		return fmt.Errorf("couldn't move the old app aside: %w", err)
+		return fmt.Errorf("couldn't move the old app aside: %v", err)
 	}
 	if err := os.Rename(fresh, bundle); err != nil {
 		os.Rename(old, bundle)
-		return fmt.Errorf("couldn't put the new app in place: %w", err)
+		return fmt.Errorf("couldn't put the new app in place: %v", err)
 	}
 	// -n: a new instance, not this one brought to the front.
 	args := append([]string{"-n", bundle, "--args"}, os.Args[1:]...)
 	if err := a.restart(exec.Command("open", args...)); err != nil {
 		os.RemoveAll(bundle)
 		os.Rename(old, bundle)
-		return fmt.Errorf("couldn't start the new version: %w", err)
+		return fmt.Errorf("couldn't start the new version: %v", err)
 	}
 	os.RemoveAll(old) // this process keeps running from memory until it quits
 	return nil

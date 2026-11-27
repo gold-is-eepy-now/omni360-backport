@@ -1,0 +1,61 @@
+diff --git a/systray_darwin.m b/systray_darwin.m
+index ded1f60..491f687 100644
+--- a/systray_darwin.m
++++ b/systray_darwin.m
+@@ -15,6 +15,15 @@
+ 
+ #endif
+ 
++// NSStatusBarButton (and NSStatusItem.button) is 10.10+. On the 10.9 SDK
++// the title, image and tooltip live on NSStatusItem itself.
++#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 101000
++  #define ST_BUTTON(item) ((item).button)
++  #define ST_HAS_BUTTON 1
++#else
++  #define ST_BUTTON(item) (item)
++#endif
++
+ @interface MenuItem : NSObject
+ {
+   @public
+@@ -82,30 +91,32 @@ withParentMenuId: (int)theParentMenuId
+ }
+ 
+ - (void)setIcon:(NSImage *)image {
+-  statusItem.button.image = image;
++  ST_BUTTON(statusItem).image = image;
+   [self updateTitleButtonStyle];
+ }
+ 
+ - (void)setTitle:(NSString *)title {
+-  statusItem.button.title = title;
++  ST_BUTTON(statusItem).title = title;
+   [self updateTitleButtonStyle];
+ }
+ 
+ -(void)updateTitleButtonStyle {
+-  if (statusItem.button.image != nil) {
+-    if ([statusItem.button.title length] == 0) {
+-      statusItem.button.imagePosition = NSImageOnly;
++#ifdef ST_HAS_BUTTON
++  if (ST_BUTTON(statusItem).image != nil) {
++    if ([ST_BUTTON(statusItem).title length] == 0) {
++      ST_BUTTON(statusItem).imagePosition = NSImageOnly;
+     } else {
+-      statusItem.button.imagePosition = NSImageLeft;
++      ST_BUTTON(statusItem).imagePosition = NSImageLeft;
+     }
+   } else {
+-    statusItem.button.imagePosition = NSNoImage;
++    ST_BUTTON(statusItem).imagePosition = NSNoImage;
+   }
++#endif
+ }
+ 
+ 
+ - (void)setTooltip:(NSString *)tooltip {
+-  statusItem.button.toolTip = tooltip;
++  ST_BUTTON(statusItem).toolTip = tooltip;
+ }
+ 
+ - (IBAction)menuHandler:(id)sender

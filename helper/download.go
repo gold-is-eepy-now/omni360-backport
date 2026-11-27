@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/ioutil"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -67,7 +69,7 @@ func (d *download) noteServed() {
 }
 
 type store struct {
-	received atomic.Int64 // bytes from archive.org, all downloads - for the tray's speed
+	received int64 // bytes from archive.org, all downloads - for the tray's speed; atomic, Go 1.10 has no atomic.Int64
 	dir      string
 	conns    int
 	slots    chan struct{} // one per connection to archive.org, shared by every download
@@ -144,7 +146,7 @@ func (s *store) start(d *download) error {
 			have++
 		}
 	}
-	f, err := os.OpenFile(d.path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := os.OpenFile(d.path, os.O_RDWR|os.O_CREATE, 0644)
 	if err != nil {
 		return err
 	}
@@ -259,8 +261,8 @@ func (s *store) worker(d *download, f *os.File) {
 			// a 503, a dropped connection - is tried again, a little later
 			// each time. One bad chunk failing the whole download made the
 			// console's next request start it over, and time out waiting.
-			var refused *statusError
-			if errors.As(err, &refused) && (refused.code == 401 || refused.code == 403 || refused.code == 404) {
+			refused, isStatus := err.(*statusError) // not wrapped: Go 1.10 has no errors.As
+			if isStatus && (refused.code == 401 || refused.code == 403 || refused.code == 404) {
 				break
 			}
 			d.mu.Lock()
@@ -307,8 +309,21 @@ func (s *store) fetchChunk(d *download, f *os.File, c int) error {
 	if resp.StatusCode != http.StatusPartialContent {
 		return &statusError{resp.StatusCode, resp.Status}
 	}
-	_, err = io.Copy(io.NewOffsetWriter(f, from), countingReader{io.LimitReader(resp.Body, to-from), &s.received})
+	_, err = io.Copy(&offsetWriter{f, from}, countingReader{io.LimitReader(resp.Body, to-from), &s.received})
 	return err
+}
+
+// offsetWriter writes at off and on, the way io.NewOffsetWriter does (Go
+// 1.20 - the Mac build is Go 1.10).
+type offsetWriter struct {
+	f   *os.File
+	off int64
+}
+
+func (w *offsetWriter) Write(p []byte) (int, error) {
+	n, err := w.f.WriteAt(p, w.off)
+	w.off += int64(n)
+	return n, err
 }
 
 // statusError is archive.org answering with something other than the range.
@@ -407,7 +422,7 @@ func (d *download) progress() (int64, int64) {
 // Progress is kept next to the cache file, one byte per chunk.
 func loadProgress(path string, n int) []bool {
 	done := make([]bool, n)
-	if b, err := os.ReadFile(path + ".progress"); err == nil && len(b) == n {
+	if b, err := ioutil.ReadFile(path + ".progress"); err == nil && len(b) == n {
 		for i := range b {
 			done[i] = b[i] == 1
 		}
@@ -422,14 +437,14 @@ func saveProgress(path string, done []bool) {
 			b[i] = 1
 		}
 	}
-	os.WriteFile(path+".progress", b, 0o644)
+	ioutil.WriteFile(path+".progress", b, 0644)
 }
 
 // makeRoom removes the least recently used downloads until the cache is under
 // its limit, leaving keep and anything still downloading alone. A new
 // download's own size isn't known yet, so the limit is a little soft.
 func (s *store) makeRoom(keep string) {
-	entries, err := os.ReadDir(s.dir)
+	entries, err := ioutil.ReadDir(s.dir)
 	if err != nil {
 		return
 	}
@@ -447,10 +462,7 @@ func (s *store) makeRoom(keep string) {
 		if e.IsDir() || filepath.Ext(name) != "" || !isDownloadFile(name) {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
+		info := e // ioutil.ReadDir already has each file's info (Go 1.10 has no DirEntry)
 		files = append(files, cached{filepath.Join(s.dir, name), info.Size(), info.ModTime()})
 		total += info.Size()
 	}
@@ -539,7 +551,7 @@ func (s *store) fetchRange(d *download, from, to int64) ([]byte, error) {
 	if resp.StatusCode != http.StatusPartialContent {
 		return nil, &statusError{resp.StatusCode, resp.Status}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, to-from))
+	body, err := ioutil.ReadAll(io.LimitReader(resp.Body, to-from))
 	if err != nil {
 		return nil, err
 	}
@@ -555,8 +567,18 @@ func (s *store) fetchRange(d *download, from, to int64) ([]byte, error) {
 // connection's speed (~1 MB/s, where four real ones measured 9 MB/s and
 // eight 12, 2026-11-15).
 func separateConnections() *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.ForceAttemptHTTP2 = false
+	// The same settings as http.DefaultTransport (Clone is Go 1.13).
+	t := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{} // no HTTP/2
 	// Offer only HTTP/1.1 in the TLS handshake as well: the cloned config
 	// still offered "h2", archive.org took it, and an HTTP/1.1 request on an
@@ -570,11 +592,11 @@ func separateConnections() *http.Transport {
 // countingReader adds what it reads to a running total.
 type countingReader struct {
 	r     io.Reader
-	total *atomic.Int64
+	total *int64 // atomic
 }
 
 func (c countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
-	c.total.Add(int64(n))
+	atomic.AddInt64(c.total, int64(n))
 	return n, err
 }

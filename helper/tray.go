@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io/ioutil"
 	"log"
 	"omni360helper/icon"
 	"os"
@@ -133,17 +134,17 @@ func runTray(a *app) {
 	}, func() {})
 }
 
-var choosingFolder atomic.Bool
+var choosingFolder int32 // atomic: 1 while the folder dialog is open
 
 // changeDownloads asks for a new downloads folder and restarts the helper
 // to use it. The old folder's downloads are removed by the new start - they
 // can't be while this one has them open, and moving many GB between drives
 // isn't worth it for a cache: the console has its own copy of what it's read.
 func (a *app) changeDownloads() {
-	if !choosingFolder.CompareAndSwap(false, true) {
+	if !atomic.CompareAndSwapInt32(&choosingFolder, 0, 1) {
 		return // a dialog is open already
 	}
-	defer choosingFolder.Store(false)
+	defer atomic.StoreInt32(&choosingFolder, 0)
 	const title = "Omni360 Helper"
 
 	picked, ok, err := chooseFolder("Choose where Omni360 Helper keeps downloads. It makes an "+
@@ -190,10 +191,10 @@ func (a *app) changeDownloads() {
 // checkWritable makes dir if it isn't there and checks a file can be
 // written in it.
 func checkWritable(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".write-test-")
+	f, err := ioutil.TempFile(dir, ".write-test-")
 	if err != nil {
 		return err
 	}
@@ -353,7 +354,7 @@ func (s *store) speed() float64 {
 	speedMu.Lock()
 	defer speedMu.Unlock()
 	now := time.Now()
-	total := s.received.Load()
+	total := atomic.LoadInt64(&s.received)
 	if !speedAt.IsZero() {
 		if secs := now.Sub(speedAt).Seconds(); secs > 0.5 {
 			current := float64(total-speedBytes) / secs / (1 << 20)

@@ -1,4 +1,5 @@
 //go:build darwin
+// +build darwin
 
 package main
 
@@ -6,7 +7,19 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 )
+
+// exitStatus is the exit code of a command that ran and failed, or -1. (Go
+// 1.10 has no ExitError.ExitCode.)
+func exitStatus(err error) int {
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
+			return status.ExitStatus()
+		}
+	}
+	return -1
+}
 
 const caseInsensitiveFS = true // APFS's default
 
@@ -19,7 +32,7 @@ func confirmPairing(from, code string) (allow, asked bool) {
 	out, err := exec.Command("osascript", "-e", script).Output()
 	if err != nil {
 		// "Don't Allow" is reported as a cancel, which osascript exits on.
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		if exitStatus(err) == 1 {
 			return false, true
 		}
 		return false, false
@@ -41,7 +54,7 @@ func askYesNo(title, text string) bool {
 	script := fmt.Sprintf(`display dialog %s with title %s buttons {"Cancel", "OK"} default button "OK"`,
 		appleScriptString(text), appleScriptString(title))
 	err := exec.Command("osascript", "-e", script).Run()
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+	if exitStatus(err) == 1 {
 		return false
 	}
 	return true
@@ -61,7 +74,7 @@ func chooseFolder(prompt, start string) (folder string, ok bool, err error) {
 		appleScriptString(prompt), appleScriptString(start))
 	out, err := exec.Command("osascript", "-e", script).Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		if exitStatus(err) == 1 {
 			return "", false, nil // cancelled
 		}
 		return "", false, err

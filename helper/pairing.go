@@ -5,11 +5,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/ioutil"
 	"log"
 	"math/big"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -73,7 +73,7 @@ type pairRequest struct {
 
 func loadPairing(dir string) *pairing {
 	p := &pairing{path: filepath.Join(dir, "pairing.json"), Tokens: map[string]string{}}
-	if b, err := os.ReadFile(p.path); err == nil {
+	if b, err := ioutil.ReadFile(p.path); err == nil {
 		json.Unmarshal(b, p)
 	}
 	if p.Tokens == nil {
@@ -88,7 +88,7 @@ func loadPairing(dir string) *pairing {
 
 func (p *pairing) save() {
 	b, _ := json.MarshalIndent(p, "", "  ")
-	if err := os.WriteFile(p.path, b, 0o600); err != nil {
+	if err := ioutil.WriteFile(p.path, b, 0600); err != nil {
 		log.Printf("couldn't save %s: %v", p.path, err)
 	}
 }

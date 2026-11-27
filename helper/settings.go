@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/hex"
 	"encoding/json"
+	"io/ioutil"
 	"log"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ type settings struct {
 
 func loadSettings(dataDir string) *settings {
 	s := &settings{path: filepath.Join(dataDir, "settings.json")}
-	if b, err := os.ReadFile(s.path); err == nil {
+	if b, err := ioutil.ReadFile(s.path); err == nil {
 		if err := json.Unmarshal(b, s); err != nil {
 			log.Printf("couldn't read %s: %v", s.path, err)
 		}
@@ -40,7 +41,7 @@ func loadSettings(dataDir string) *settings {
 // save writes the settings; call with s.mu held.
 func (s *settings) save() error {
 	b, _ := json.MarshalIndent(s, "", "  ")
-	return os.WriteFile(s.path, b, 0o644)
+	return ioutil.WriteFile(s.path, b, 0644)
 }
 
 // downloadsSubfolder is what the helper makes inside the folder the user
@@ -74,7 +75,7 @@ func isDownloadFile(name string) bool {
 // helper process may still have them open while it exits.
 func emptyDownloads(dir string, done func()) {
 	for i := 0; i < 60; i++ {
-		entries, err := os.ReadDir(dir)
+		entries, err := ioutil.ReadDir(dir)
 		if os.IsNotExist(err) {
 			break
 		}

@@ -76,13 +76,13 @@ func main() {
 		return
 	}
 
-	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(*dataDir, 0755); err != nil {
 		log.Fatalf("can't make the data folder %s: %v", *dataDir, err)
 	}
 	// The log goes to a file in the data folder as well, for "Open log" when
 	// there's no console window.
 	logPath := filepath.Join(*dataDir, "helper.log")
-	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644); err == nil {
 		log.SetOutput(fileFirst{f})
 	}
 
@@ -94,7 +94,7 @@ func main() {
 	case a.settings.Downloads != "":
 		a.downloadsDir = a.settings.Downloads
 	}
-	if err := os.MkdirAll(a.downloadsDir, 0o755); err != nil {
+	if err := os.MkdirAll(a.downloadsDir, 0755); err != nil {
 		// A drive that's gone - unplugged, or a letter that moved. Better to
 		// keep working from the data folder than not start; the tray shows
 		// where downloads are.
@@ -152,7 +152,7 @@ func listen(addr string) (net.Listener, error) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return nil, fmt.Errorf("can't listen on %s - is another Omni360 Helper running? %w", addr, err)
+	return nil, fmt.Errorf("can't listen on %s - is another Omni360 Helper running? %v", addr, err)
 }
 
 // restart starts cmd - this program again, or its update - and quits this
@@ -181,7 +181,7 @@ func (w fileFirst) Write(p []byte) (int, error) {
 // defaultDataDir is where the helper has always kept its files, and where
 // downloads go until another folder is chosen.
 func defaultDataDir() string {
-	if dir, err := os.UserCacheDir(); err == nil {
+	if dir, err := userCacheDir(); err == nil {
 		return filepath.Join(dir, "Omni360Helper")
 	}
 	return "Omni360Helper"

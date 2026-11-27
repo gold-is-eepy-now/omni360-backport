@@ -5,10 +5,31 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/asn1"
+	"io/ioutil"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// tempDir makes a folder for a test to use - t.TempDir is Go 1.15.
+func tempDir(t *testing.T) string {
+	dir, err := ioutil.TempDir("", "omni360-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// fillBytes writes n into buf, big-endian and padded - big.Int.FillBytes is Go 1.15.
+func fillBytes(n *big.Int, buf []byte) {
+	b := n.Bytes()
+	for i := range buf {
+		buf[i] = 0
+	}
+	copy(buf[len(buf)-len(b):], b)
+}
 
 func TestNewerVersion(t *testing.T) {
 	cases := []struct {
@@ -64,38 +85,46 @@ func TestVerifySignature(t *testing.T) {
 	saved := updatePublicKey
 	defer func() { updatePublicKey = saved }()
 	updatePublicKey[0] = 4
-	key.PublicKey.X.FillBytes(updatePublicKey[1:33])
-	key.PublicKey.Y.FillBytes(updatePublicKey[33:65])
+	fillBytes(key.PublicKey.X, updatePublicKey[1:33])
+	fillBytes(key.PublicKey.Y, updatePublicKey[33:65])
 
-	path := filepath.Join(t.TempDir(), "update")
-	os.WriteFile(path, []byte("a new helper"), 0o644)
+	dir := tempDir(t)
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "update")
+	ioutil.WriteFile(path, []byte("a new helper"), 0644)
 	sum := sha256.Sum256([]byte("a new helper"))
-	sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	r, s, err := ecdsa.Sign(rand.Reader, key, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := asn1.Marshal(struct{ R, S *big.Int }{r, s})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := verifySignature(path, sig); err != nil {
 		t.Errorf("a good signature failed: %v", err)
 	}
-	os.WriteFile(path, []byte("a changed helper"), 0o644)
+	ioutil.WriteFile(path, []byte("a changed helper"), 0644)
 	if verifySignature(path, sig) == nil {
 		t.Error("a changed file passed")
 	}
 	updatePublicKey = saved
-	os.WriteFile(path, []byte("a new helper"), 0o644)
+	ioutil.WriteFile(path, []byte("a new helper"), 0644)
 	if verifySignature(path, sig) == nil {
 		t.Error("another key's signature passed")
 	}
 }
 
 func TestEmptyDownloadsKeepsOtherFiles(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), downloadsSubfolder)
-	os.MkdirAll(dir, 0o755)
+	root := tempDir(t)
+	defer os.RemoveAll(root)
+	dir := filepath.Join(root, downloadsSubfolder)
+	os.MkdirAll(dir, 0755)
 	for _, n := range []string{"0123456789abcdef", "0123456789abcdef.progress", "notes.txt", "README"} {
-		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+		ioutil.WriteFile(filepath.Join(dir, n), []byte("x"), 0644)
 	}
 	emptyDownloads(dir, func() {})
-	left, _ := os.ReadDir(dir)
+	left, _ := ioutil.ReadDir(dir)
 	if len(left) != 2 {
 		t.Errorf("want notes.txt and README left, got %d files", len(left))
 	}
