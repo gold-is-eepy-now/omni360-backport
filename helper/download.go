@@ -585,7 +585,6 @@ func separateConnections() *http.Transport {
 	// HTTP/2 connection came back as a "malformed HTTP response".
 	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
 	t.MaxIdleConnsPerHost = 32
-	t.MaxConnsPerHost = 0
 	return t
 }
 
